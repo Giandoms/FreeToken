@@ -164,3 +164,22 @@ Prima di svegliare l'IA, controlla con un comando che non costa niente se c'è l
 5. Istruzioni fisse corte, connettori spenti, memoria pulita.
 6. Il grande decide, il piccolo esegue. Mai cambiare a metà.
 7. I lavori automatici partono solo se c'è lavoro.
+
+### 24. Guarda cosa pesa prima di tagliare [CC] 🪙
+`/context` ti mostra cosa occupa la chat: istruzioni, connettori, file letti. Tagliare a occhio è come fare la dieta senza bilancia.
+
+### 25. Spegni i connettori che oggi non usi [CC] [C] 🪙
+Ogni connettore acceso porta la sua descrizione in ogni messaggio, anche se non lo usi. Con `/mcp` spegni quelli che il lavoro di oggi non chiede. FreeToken te lo segnala quando sono più di 5, con il risparmio in euro.
+
+### 26. Le ricerche le fa il collega leggero [CC] [G] 🪙
+Esplorare cartelle e leggere decine di file riempie la chat di roba che non rileggerai. Un sottoagente con il modello leggero legge tutto e ti riporta solo il riassunto.
+
+### 27. /compact al momento giusto [CC] 🪙
+Dopo un piano approvato o prima di cambiare argomento. Il riassunto automatico arriva quando la chat è piena e taglia a caso: farlo tu costa meno e tieni quello che conta.
+
+### 28. Ragionamento medio per il lavoro di tutti i giorni [CC] [C] [G]
+Il ragionamento lungo si paga come testo in uscita, la parte più cara. Per una mail o una correzione non si vede: tienilo su medio e alzalo per i lavori difficili.
+
+### 29. Riga di comando batte connettore [CC]
+Se c'è uno strumento da riga di comando (gh, glab, gcloud), usalo al posto del connettore, con un limite e solo i campi che servono. Risponde più corto e senza descrizioni da caricare.
+

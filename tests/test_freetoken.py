@@ -133,6 +133,28 @@ verifica("Sonnet su un riassunto: nessun avviso", out == "", out[:200])
 r = subprocess.run([sys.executable, str(RADICE / "freetoken.py"), "modello"], capture_output=True, text=True, env=ENV)
 verifica("comando modello in euro", "Claude Opus → Claude Sonnet" in r.stdout and "€" in r.stdout, r.stderr)
 
+print("Consigli nuovi: argomento, ricerca, piano, pausa economica")
+caldo = {**barra, "session_id": "nuovi", "context_window": {"total_input_tokens": 60000, "context_window_size": 1000000, "used_percentage": 6},
+         "prompt_cache": {**barra["prompt_cache"], "expires_at": int(time.time()) + 200}}
+gira("barra.py", caldo)
+nb = {**base, "session_id": "nuovi", "transcript_path": "", "hook_event_name": "UserPromptSubmit"}
+out = gira("freetoken.py", {**nb, "prompt": "ok, adesso passiamo alla newsletter"}, "hook")
+verifica("cambio argomento: /compact o /nota con euro", "/compact" in out and "€" in out, out[:300])
+out = gira("freetoken.py", {**nb, "prompt": "esplora la cartella api e dimmi come usiamo stripe"}, "hook")
+verifica("ricerca: sottoagente haiku", "model: haiku" in out, out[:300])
+out = gira("freetoken.py", {**nb, "hook_event_name": "PostToolUse", "tool_name": "ExitPlanMode", "tool_response": "ok"}, "hook")
+verifica("piano approvato: /compact", "/compact" in out and "Piano approvato" in out, out[:300])
+out = gira("freetoken.py", {**base, "hook_event_name": "PostToolUse", "tool_name": "mcp__github__list_issues",
+                           "tool_response": {"dati": "x" * 80000}}, "hook")
+verifica("connettore GitHub pesante: suggerisce gh", "gh o glab" in out, out[:300])
+piccola = {**barra, "session_id": "economica", "context_window": {"total_input_tokens": 60000, "context_window_size": 200000, "used_percentage": 30},
+           "model": {"id": "claude-haiku-5-5"},
+           "prompt_cache": {**barra["prompt_cache"], "expires_at": int(time.time()) - 600, "recache_tokens_if_cold": 60000}}
+gira("barra.py", piccola)
+out = gira("freetoken.py", {**base, "session_id": "economica", "transcript_path": "", "hook_event_name": "UserPromptSubmit",
+                           "prompt": "continua"}, "hook")
+verifica("pausa che costa pochi centesimi: avvisa senza fermare", "block" not in out and "Pausa" in out, out[:300])
+
 print("Fine sessione e conto")
 gira("freetoken.py", {**base, "hook_event_name": "SessionEnd"}, "hook")
 r = subprocess.run([sys.executable, str(RADICE / "freetoken.py"), "conto"], capture_output=True, text=True, env=ENV)

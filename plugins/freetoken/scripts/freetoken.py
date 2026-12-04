@@ -35,7 +35,9 @@ PREDEFINITI = {
     "uscita_pesante_token": 10000,
     "cache_fredda_soglia_token": 50000,
     "durata_sconto_secondi": 300,       # quanto resta valido lo sconto dopo l'ultima risposta
-    "nota_token": 3000,                 # peso di una nota di ripartenza  # sotto questa soglia riscrivere la cache costa poco
+    "nota_token": 3000,                 # peso di una nota di ripartenza
+    "blocca_sopra_euro": 0.30,          # sotto questa cifra la pausa avvisa ma non ferma il messaggio
+    "token_per_connettore": 1500,       # stima prudente del peso di un connettore acceso  # sotto questa soglia riscrivere la cache costa poco
     "grazie_soglia_token": 60000,
     "soglie_chat_percento": [50, 70, 85],
     "claude_md_righe_max": 120,
@@ -204,7 +206,8 @@ def consiglio_modello(p, st, sit):
                 f"   Perché: {nome} costa circa {round(LISTINO[fam][0] / LISTINO[alt][0])} volte "
                 f"{LISTINO[alt][2]} e per riscrivere, tradurre o riassumere non serve tanta potenza.\n"
                 f"   Cosa fare: apri il lavoro con /model {alt} (adesso, non a metà chat), oppure passalo "
-                f"a un subagent con model: {alt}.{extra}\n"
+                f"a un subagent con model: {alt}. E lo sforzo di ragionamento mettilo su medio: per una mail "
+                f"il ragionamento lungo si paga e non si vede.{extra}\n"
                 f"   Risparmi: circa {euro(risparmio)} ogni {CFG['stima_richieste_sessione']} richieste "
                 f"(listino API; in abbonamento i limiti durano di più).")
 
@@ -439,15 +442,15 @@ def evento_prompt(d):
                  f"   Cosa fare: /clear e poi /riparti, così riparti dalla nota e non da tutta la chat. "
                  f"Nessuna nota? Dopo /clear scrivi tu in 5 righe dove eri.\n"
                  f"   Risparmi: {risparmio(costo - dopo)} su questo solo messaggio.\n"
-                 f"   Vuoi continuare qui lo stesso? Premi \"Modifica prompt\" e invia di nuovo: "
-                 f"il secondo invio passa.")
+                 f"   Vuoi continuare qui lo stesso? Premi \"Modifica prompt\" e poi invio, senza "
+                 f"cambiare niente: il secondo invio passa.")
         Path(DATI / "in_attesa").mkdir(parents=True, exist_ok=True)
         marcatore = DATI / "in_attesa" / (hashlib.md5(d.get("cwd", "").encode()).hexdigest() + ".json")
         marcatore.write_text(json.dumps({"ts": int(adesso), "riscrittura": riscr, "sid": sid}))
         scrivi_stato(sid, st)
-        if rigida:
+        if rigida and eur(costo) >= CFG["blocca_sopra_euro"]:
             esci({"decision": "block", "reason": "🪙 FreeToken: " + testo})
-        avvisi.append(testo)
+        avvisi.append(testo.rsplit("\n   Vuoi continuare", 1)[0])
 
     # 3. Soglie di riempimento
     ctx, fin = sit.get("contesto") or 0, sit.get("finestra") or CFG["finestra_contesto"]
@@ -468,12 +471,14 @@ def evento_prompt(d):
                 avvisi.append(f"🟠 Chat al {pct}%. Claude ora rilegge più storia che lavoro.\n"
                               f"   Perché: le cose vecchie confondono le risposte e ogni messaggio costa di più.\n"
                               f"   Cosa fare: hai cambiato lavoro? /nota, /clear, /riparti. "
-                              f"Stesso lavoro? /compact tieni solo decisioni, file aperti e prossimo passo.\n"
+                              f"Stesso lavoro? /compact tieni solo decisioni, file aperti e prossimo passo. "
+                              f"Prima guarda cosa pesa con /context.\n"
                               f"   Risparmi ripartendo: {leggero} nei prossimi {n} messaggi.")
             else:
                 avvisi.append(f"🟡 Chat a metà ({pct}%). Da qui ogni messaggio si porta dietro tutto, "
                               f"come uno zaino che nessuno svuota.\n"
-                              f"   Cosa fare: stesso lavoro? Continua pure. Lavoro nuovo? /nota e /clear.\n"
+                              f"   Cosa fare: stesso lavoro? Continua pure. Lavoro nuovo? /nota e /clear. "
+                              f"Per vedere cosa pesa: /context.\n"
                               f"   Risparmi ripartendo: {leggero} nei prossimi {n} messaggi.")
             break
     st["soglie"] = sorted(fatte)
@@ -507,7 +512,34 @@ def evento_prompt(d):
                       "   Cosa fare: se lo sai, indica il file e la riga (es. src/app.py riga 120).\n"
                       f"   Risparmi: di solito {risparmio(peso(30000, CFG['richieste_medie_dopo']))}.")
 
-    # 7. Il modello giusto per il lavoro (una volta per sessione, con il risparmio in euro)
+    # 7. Cambio di argomento a chat già piena: il momento giusto per /compact o la nota
+    if not avvisi and ctx >= 40000 and not st.get("cambio_argomento") and re.search(
+            r"\b(cambiamo argomento|altro argomento|nuovo argomento|passiamo (a|ad|al|alla|ora)|"
+            r"ora (facciamo|passiamo|lavoriamo)|adesso (facciamo|passiamo)|nuovo progetto|"
+            r"un'altra cosa|altra cosa)\b", p, re.I):
+        st["cambio_argomento"] = True
+        avvisi.append(f"Cambi argomento con ~{k(ctx)} token di storia alle spalle: il lavoro nuovo si porta "
+                      f"dietro quello vecchio, come un trasloco con i mobili dell'inquilino prima.\n"
+                      f"   Cosa fare: /nota e /clear per ripartire puliti, oppure /compact se il lavoro nuovo "
+                      f"dipende dal vecchio. Non aspettare il riassunto automatico, che arriva tardi e taglia a caso.\n"
+                      f"   Risparmi: {risparmio(max(ctx - CFG['nota_token'], 0) * CFG['moltiplicatore_lettura_cache'] * CFG['richieste_medie_dopo'])} "
+                      f"nei prossimi {CFG['richieste_medie_dopo']} messaggi.")
+
+    # 8. Ricerche lunghe: le fa un sottoagente leggero, che legge tanto e riporta poco
+    if not avvisi and not st.get("consiglio_ricerca") and MODELLO["famiglia"] in ("opus", "sonnet", "astra") and \
+            re.search(r"\b(cerca (in|nel|nei|tra|tutt)|ricerca su|trova (tutti|tutte|dove)|esplora|"
+                      r"analizza (tutto|tutti|tutte|il codice|la cartella|il progetto)|"
+                      r"leggi (tutti|tutte|la cartella)|fai una panoramica)\b", p, re.I):
+        st["consiglio_ricerca"] = True
+        letti = 50000
+        avvisi.append(f"Ricerca lunga in vista: falla fare a un sottoagente con il modello leggero, "
+                      f"che legge tanto e ti riporta solo il riassunto. È il collega che va in archivio al posto tuo.\n"
+                      f"   Cosa fare: chiedi \"usa un sottoagente con model: haiku per cercare e riportami solo "
+                      f"i risultati\".\n"
+                      f"   Risparmi: su una ricerca da ~{k(letti)} token, {risparmio(peso(letti, CFG['richieste_medie_dopo']))}, "
+                      f"perché nella tua chat entra il riassunto e non tutto quello che ha letto.")
+
+    # 9. Il modello giusto per il lavoro (una volta per sessione, con il risparmio in euro)
     if not avvisi:
         c = consiglio_modello(p, st, sit)
         if c:
@@ -591,14 +623,32 @@ def evento_post_strumento(d):
     except Exception:
         testo = str(risposta)
     t = tok(testo)
+    nome = d.get("tool_name", "")
+    if nome == "ExitPlanMode":
+        st = leggi_stato(sid)
+        sit = situazione(d, st)
+        ctx = sit.get("contesto") or 0
+        if ctx >= 40000 and not st.get("piano_compact"):
+            st["piano_compact"] = True
+            scrivi_stato(sid, st)
+            avvisa([f"Piano approvato: è il momento migliore per alleggerire. Le discussioni per arrivarci "
+                    f"non servono più, serve il piano.\n"
+                    f"   Cosa fare: /compact tieni il piano approvato e i file da toccare.\n"
+                    f"   Risparmi: {risparmio(max(ctx - 5000, 0) * CFG['moltiplicatore_lettura_cache'] * CFG['richieste_medie_dopo'])} "
+                    f"nei prossimi {CFG['richieste_medie_dopo']} messaggi."])
+        esci()
     if t < CFG["uscita_pesante_token"]:
         esci()
-    nome = d.get("tool_name", "")
     st = leggi_stato(sid)
     sit = situazione(d, st)
     registra(sid, "uscita_pesante", t, peso(t, CFG["richieste_medie_dopo"]), nome, sit.get("richieste"))
-    dove = ("di un connettore: chiedi meno risultati (limite, filtri, date)" if nome.startswith("mcp__")
-            else "filtra alla fonte: grep, head, --limit, --quiet")
+    if re.search(r"github|gitlab", nome, re.I):
+        dove = ("usa lo strumento da riga di comando (gh o glab) con --limit e --json sui soli campi utili: "
+                "risponde più corto del connettore")
+    elif nome.startswith("mcp__"):
+        dove = "chiedi al connettore meno risultati (limite, filtri, date)"
+    else:
+        dove = "filtra alla fonte: grep, head, --limit, --quiet"
     avvisa([f"{nome} ha rovesciato nella chat circa {k(t)} token, che ora restano lì come ospiti "
             f"che non se ne vanno.\n"
             f"   Perché: li rileggi a ogni risposta fino alla fine della chat.\n"
@@ -754,8 +804,12 @@ def diagnosi(cwd, breve=False):
                            f"il resto spostalo in skill o file da leggere solo quando servono.")
     c = connettori(cwd)
     if len(c) > CFG["connettori_max"]:
-        out.append(f"{len(c)} connettori MCP attivi ({', '.join(c[:6])}{'...' if len(c) > 6 else ''}). "
-                   f"Ognuno porta le sue istruzioni nel contesto: spegni quelli che questo progetto non usa.")
+        extra = (len(c) - CFG["connettori_max"]) * CFG["token_per_connettore"]
+        out.append(f"{len(c)} connettori accesi ({', '.join(c[:6])}{'...' if len(c) > 6 else ''}): "
+                   f"ognuno porta la sua descrizione in ogni messaggio, anche quando non lo usi. "
+                   f"Cosa fare: /mcp e spegni quelli che oggi non servono. "
+                   f"Risparmi: {risparmio(peso(extra, CFG['richieste_medie_dopo']))} a sessione "
+                   f"tenendone accesi {CFG['connettori_max']}.")
     if not breve:
         impost = Path(cwd) / ".claude" / "settings.json"
         negati = ""

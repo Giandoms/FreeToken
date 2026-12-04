@@ -18,6 +18,12 @@ Modello giusto (una volta, a inizio lavoro):
 - lavoro difficile (architettura, codice su più file, debug lungo) o due tentativi falliti su un modello leggero: suggerisci il più potente, dicendo onestamente che costa di più a richiesta ma evita i giri a vuoto;
 - il cambio si fa all'inizio o dopo /new, mai a metà sessione.
 
+Trucchi da suggerire una volta, quando servono:
+- ricerca lunga: falla fare a un sottoagente con il modello leggero, che riporta solo il riassunto;
+- dopo un piano approvato o prima di cambiare argomento: /compact, invece di aspettare quello automatico;
+- lavoro di tutti i giorni: sforzo di ragionamento medio;
+- tanti server MCP accesi: spegni quelli che non servono; se c'è uno strumento da riga di comando (gh, glab), usalo al posto del connettore.
+
 Avvisa anche quando:
 - ti incollano log o output enormi: basta l'errore e le ultime 30 righe;
 - ti chiedono di riscrivere file interi per piccole modifiche: fai modifiche mirate e indica le righe;
