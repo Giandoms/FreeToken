@@ -10,7 +10,9 @@ from pathlib import Path
 
 RADICE = Path(__file__).resolve().parent.parent / "plugins" / "freetoken" / "scripts"
 TMP = Path(tempfile.mkdtemp())
-ENV = dict(os.environ, FREETOKEN_HOME=str(TMP / "dati"))
+ENV = {c: v for c, v in os.environ.items()
+       if c not in ("CLAUDE_CODE_SESSION_ATTENDED", "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_REMOTE", "FREETOKEN_MAI_BLOCCARE")}
+ENV["FREETOKEN_HOME"] = str(TMP / "dati")
 ok = fail = 0
 
 
@@ -40,6 +42,23 @@ out = gira("freetoken.py", {**base, "hook_event_name": "UserPromptSubmit", "prom
 verifica("blocca il log", '"decision": "block"' in out, out[:200])
 out = gira("freetoken.py", {**base, "hook_event_name": "UserPromptSubmit", "prompt": "!!" + log}, "hook")
 verifica("lascia passare con !!", out == "", out[:200])
+
+print("Attività pianificate e agenti: avvisa, mai blocca")
+def gira_con(extra, dati):
+    r = subprocess.run([sys.executable, str(RADICE / "freetoken.py"), "hook"], input=json.dumps(dati),
+                       capture_output=True, text=True, env={**ENV, **extra}, timeout=20)
+    return r.stdout.strip()
+evento = {**base, "hook_event_name": "UserPromptSubmit", "prompt": log}
+out = gira_con({"CLAUDE_CODE_SESSION_ATTENDED": "0"}, {**evento, "session_id": "pianificata"})
+verifica("sessione non presidiata: non blocca", "block" not in out and "Stai incollando" in out, out[:200])
+out = gira_con({"CLAUDE_CODE_ENTRYPOINT": "sdk-cli"}, {**evento, "session_id": "claude-p"})
+verifica("claude -p: non blocca", "block" not in out, out[:200])
+out = gira_con({"CLAUDE_CODE_REMOTE": "true"}, {**evento, "session_id": "cloud-primo"})
+verifica("cloud, primo messaggio (attività pianificata): non blocca", "block" not in out, out[:200])
+out = gira_con({"CLAUDE_CODE_REMOTE": "true"}, {**evento, "session_id": "cloud-primo"})
+verifica("cloud, messaggi dopo il primo: blocca come prima", '"decision": "block"' in out, out[:200])
+out = gira_con({}, {**evento, "session_id": "sottoagente", "agent_id": "a1"})
+verifica("sottoagente: non blocca", "block" not in out, out[:200])
 
 print("Barra di stato e cache fredda")
 barra = {"session_id": "prova1", "model": {"id": "claude-opus-5-5"},

@@ -274,6 +274,23 @@ def registra(sid, tipo, token=0, equivalenti=0, dettaglio="", richieste=None):
         tot.write_text(json.dumps(t))
 
 
+def presidiata(d, st=None):
+    """C'è una persona che legge e può rimandare il messaggio? Se no, FreeToken avvisa e basta, mai blocca.
+    Non presidiate: attività pianificate, agenti e sottoagenti, `claude -p` e Agent SDK."""
+    if os.environ.get("FREETOKEN_MAI_BLOCCARE", "").lower() in ("1", "true", "si", "sì"):
+        return False
+    if os.environ.get("CLAUDE_CODE_SESSION_ATTENDED", "").lower() in ("0", "false", "no"):
+        return False
+    if os.environ.get("CLAUDE_CODE_ENTRYPOINT", "").lower().startswith("sdk"):
+        return False
+    if d.get("agent_id") or d.get("agent_type"):
+        return False
+    # nel cloud un'attività pianificata parte con il suo prompt come primo messaggio della sessione
+    if os.environ.get("CLAUDE_CODE_REMOTE") and st is not None and st.get("turni", 0) <= 1:
+        return False
+    return True
+
+
 def esci(obj=None):
     if obj:
         print(json.dumps(obj, ensure_ascii=False))
@@ -394,7 +411,7 @@ def evento_prompt(d):
         esci()
 
     sit = situazione(d, st)
-    rigida = CFG["modalita"] == "rigida"
+    rigida = CFG["modalita"] == "rigida" and presidiata(d, st)
     avvisi = []
 
     # 1. Incolla enorme (log, documenti, codice intero)
@@ -559,7 +576,7 @@ def evento_pre_strumento(d):
     def nega(motivo_claude, avviso_utente, tipo, token, equiv, dettaglio):
         chiave = f"{tipo}:{dettaglio}"
         gia = set(st.get("negati", []))
-        if chiave in gia or CFG["modalita"] != "rigida":
+        if chiave in gia or CFG["modalita"] != "rigida" or not presidiata(d):
             esci({"systemMessage": "🪙 FreeToken\n• " + avviso_utente})  # seconda volta: lascia passare
         gia.add(chiave)
         st["negati"] = sorted(gia)[-200:]
