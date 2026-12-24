@@ -174,6 +174,30 @@ out = gira("freetoken.py", {**base, "session_id": "economica", "transcript_path"
                            "prompt": "continua"}, "hook")
 verifica("pausa che costa pochi centesimi: avvisa senza fermare", "block" not in out and "Pausa" in out, out[:300])
 
+print("Chat lunga: primo avviso, poi un promemoria ogni 10 messaggi")
+lunga = {**barra, "session_id": "cadenza", "context_window": {"total_input_tokens": 150000, "context_window_size": 1000000, "used_percentage": 15},
+         "prompt_cache": {**barra["prompt_cache"], "expires_at": int(time.time()) + 250}}
+gira("barra.py", lunga)
+cb = {**base, "session_id": "cadenza", "transcript_path": "", "hook_event_name": "UserPromptSubmit", "prompt": "ok procedi"}
+uscite = [gira("freetoken.py", cb, "hook") for _ in range(21)]
+con_avviso = [i for i, o in enumerate(uscite) if o.strip()]
+verifica("avvisi ai messaggi 1, 11 e 21, mai negli altri", con_avviso == [0, 10, 20], str(con_avviso))
+verifica("il primo avviso spiega come zittirlo", "basta avvisi" in uscite[0], uscite[0][:200])
+gira("freetoken.py", {**cb, "prompt": "basta avvisi"}, "hook")
+uscite = [gira("freetoken.py", cb, "hook") for _ in range(12)]
+verifica("dopo 'basta avvisi' nessun promemoria", not any(o.strip() for o in uscite), str([o[:60] for o in uscite if o.strip()]))
+
+print("Cortesia: solo il grazie vero, una volta")
+gr = {**barra, "session_id": "cortesia", "context_window": {"total_input_tokens": 90000, "context_window_size": 1000000, "used_percentage": 9},
+      "prompt_cache": {**barra["prompt_cache"], "expires_at": int(time.time()) + 250}}
+gira("barra.py", gr)
+gb = {**base, "session_id": "cortesia", "transcript_path": "", "hook_event_name": "UserPromptSubmit"}
+out = gira("freetoken.py", {**gb, "prompt": "sì, procedi con pm-ai"}, "hook")
+verifica("'sì, procedi' non è un grazie", "galateo" not in out, out[:200])
+out1 = gira("freetoken.py", {**gb, "prompt": "perfetto grazie!"}, "hook")
+out2 = gira("freetoken.py", {**gb, "prompt": "grazie"}, "hook")
+verifica("il grazie si segnala una volta sola", "galateo" in out1 and "galateo" not in out2, out2[:200])
+
 print("Fine sessione e conto")
 gira("freetoken.py", {**base, "hook_event_name": "SessionEnd"}, "hook")
 r = subprocess.run([sys.executable, str(RADICE / "freetoken.py"), "conto"], capture_output=True, text=True, env=ENV)

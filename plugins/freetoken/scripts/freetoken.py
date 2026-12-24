@@ -40,6 +40,8 @@ PREDEFINITI = {
     "token_per_connettore": 1500,       # stima prudente del peso di un connettore acceso  # sotto questa soglia riscrivere la cache costa poco
     "grazie_soglia_token": 60000,
     "soglie_chat_percento": [50, 70, 85],
+    "chat_lunga_token": 120000,         # da qui la chat è "lunga" anche se la finestra è enorme
+    "avviso_ogni_messaggi": 10,         # dopo il primo avviso, un promemoria ogni tot messaggi, non di più
     "claude_md_righe_max": 120,
     "connettori_max": 5,
     "richieste_medie_dopo": 25,          # se non sappiamo quante richieste seguiranno
@@ -63,12 +65,11 @@ PREDEFINITI = {
 
 REGOLE_SEMPRE_ATTIVE = (
     "FreeToken è attivo in questa sessione. Regole per l'assistente: rispondi sempre prima alla richiesta. "
-    "Se la sessione consuma troppo, aggiungi in fondo un avviso in tre righe: "
-    "'[🟡/🟠/🔴] FreeToken · cosa succede' / 'Perché: ...' / 'Cosa fare: ...'. "
-    "🟡 sessione a metà; 🟠 sessione lunga o cambio di argomento; 🔴 quasi piena: proponi /nota, /clear e /riparti. "
-    "Avvisa anche se l'utente incolla testi enormi, chiede di riscrivere file interi per piccole modifiche, "
-    "chiede di cercare senza dire dove, o crea attività ripetute (devono partire controllando se c'è qualcosa di nuovo). "
-    "Un avviso al massimo per risposta, nessuno se va tutto bene, linguaggio semplice. "
+    "Gli avvisi sul peso della chat li manda FreeToken da solo, ogni tanto: tu non aggiungerli di tua iniziativa "
+    "e non ripeterli nelle risposte successive. Avvisa tu, una volta e in tre righe "
+    "('[🟡/🟠/🔴] FreeToken · cosa succede' / 'Perché: ...' / 'Cosa fare: ... · Risparmi: ...'), solo per un fatto "
+    "di questo turno: un testo enorme incollato, un file intero rifatto per una modifica piccola, una ricerca senza "
+    "dire dove, un'attività ripetuta che non controlla prima se c'è qualcosa di nuovo. Nessun avviso se va tutto bene. "
     "Per lavorare leggero: cerca prima di leggere file grandi, leggi solo le righe utili, fai modifiche mirate. "
     "Se il lavoro è semplice e il modello è potente, o il contrario, suggerisci all'inizio il modello adatto "
     "con il risparmio stimato in euro."
@@ -406,6 +407,14 @@ def evento_prompt(d):
     st = leggi_stato(sid)
     st["turni"] = st.get("turni", 0) + 1
     p = d.get("prompt", "") or ""
+    if re.search(r"\b(basta avvisi|niente avvisi|freetoken silenzio|silenzio freetoken)\b", p, re.I):
+        st["silenzio"] = True
+        scrivi_stato(sid, st)
+        avvisa(["Ok, niente più promemoria in questa chat. Ti fermo solo se una pausa costa davvero "
+                "o se la chat sta per riempirsi."])
+    if re.search(r"\b(riattiva avvisi|freetoken avvisi)\b", p, re.I):
+        st["silenzio"] = False
+    p = d.get("prompt", "") or ""
     if p.lstrip().startswith(CFG["prefisso_forza"]):
         scrivi_stato(sid, st)
         esci()
@@ -502,14 +511,18 @@ def evento_prompt(d):
 
     # 4. Il "grazie" da migliaia di token
     corto = p.strip().lower()
-    if len(corto) <= 30 and ctx >= CFG["grazie_soglia_token"] and \
-            re.fullmatch(r"(grazie|ok|okay|perfetto|bene|ottimo|top|va bene|si|sì|👍|🙏)[\s!.,👍🙏]*.*", corto):
+    # Solo cortesia pura ("grazie", "perfetto grazie", 👍), una volta per chat. "Ok procedi" o "sì, fallo"
+    # sono istruzioni, non cortesie, e non vanno mai segnalate.
+    if len(corto) <= 30 and ctx >= CFG["grazie_soglia_token"] and not st.get("grazie_avvisato") and \
+            re.fullmatch(r"((ok|okay|perfetto|ottimo|top|bene|benissimo|fantastico)[\s,!.]*)?"
+                         r"(grazie( mille| tante)?|👍|🙏)[\s!.,👍🙏]*", corto):
+        st["grazie_avvisato"] = True
         equivalente = ctx * CFG["moltiplicatore_lettura_cache"]
         registra(sid, "grazie_costoso", ctx, equivalente, corto, sit.get("richieste"))
         avvisi.append(f"Hai scritto solo \"{p.strip()[:20]}\". Gentile, ma è il galateo più caro d'Italia.\n"
                       f"   Perché: per leggerlo Claude rilegge tutta la chat.\n"
                       f"   Cosa fare: il grazie mettilo nel messaggio con la prossima richiesta.\n"
-                      f"   Risparmi: {risparmio(equivalente)} ogni volta.")
+                      f"   Risparmi: {risparmio(equivalente)} ogni volta. Te lo dico una volta sola.")
 
     # 5. Richieste di file interi
     if re.search(r"(riscriv\w*|dammi|mostra\w*|rigenera\w*|stampa\w*)\s+(tutto\s+)?(il\s+|l')?"
@@ -561,6 +574,29 @@ def evento_prompt(d):
         c = consiglio_modello(p, st, sit)
         if c:
             avvisi.append(c)
+
+    # 10. Chat lunga: primo avviso quando si allunga, poi un promemoria ogni tot messaggi, mai a ogni messaggio
+    turni = st["turni"]
+    lunga = pct >= min(CFG["soglie_chat_percento"]) or ctx >= CFG["chat_lunga_token"]
+    if avvisi:
+        st["ultimo_avviso_turno"] = turni
+    elif lunga and not st.get("silenzio"):
+        ultimo = st.get("ultimo_avviso_turno")
+        if ultimo is None:
+            st["ultimo_avviso_turno"] = turni
+            avvisi.append(f"🟠 Chat lunga: ~{k(ctx)} token che Claude rilegge a ogni risposta. "
+                          f"Da qui ogni messaggio si porta dietro tutto, come uno zaino che nessuno svuota.\n"
+                          f"   Cosa fare: finisci questo lavoro qui, poi /nota e una chat nuova. "
+                          f"Per vedere cosa pesa: /context.\n"
+                          f"   Risparmi ripartendo: {risparmio(max(ctx - CFG['nota_token'], 0) * CFG['moltiplicatore_lettura_cache'] * CFG['richieste_medie_dopo'])} "
+                          f"nei prossimi {CFG['richieste_medie_dopo']} messaggi.\n"
+                          f"   Il prossimo promemoria tra {CFG['avviso_ogni_messaggi']} messaggi. "
+                          f"Per non riceverli più scrivi: basta avvisi.")
+        elif turni - ultimo >= CFG["avviso_ogni_messaggi"]:
+            st["ultimo_avviso_turno"] = turni
+            pausa = eur(ctx * CFG["moltiplicatore_scrittura_cache"])
+            avvisi.append(f"Promemoria: la chat è a ~{k(ctx)} token, ogni pausa oltre 5 minuti costa ~{euro(pausa)}. "
+                          f"Quando chiudi questo lavoro: /nota e chat nuova.")
 
     scrivi_stato(sid, st)
     avvisa(avvisi)
