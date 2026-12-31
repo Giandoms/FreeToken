@@ -63,7 +63,7 @@ verifica("sottoagente: non blocca", "block" not in out, out[:200])
 print("Barra di stato e cache fredda")
 barra = {"session_id": "prova1", "model": {"id": "claude-opus-5-5"},
          "context_window": {"total_input_tokens": 140000, "context_window_size": 200000, "used_percentage": 70},
-         "prompt_cache": {"expires_at": int(time.time()) - 400, "recache_tokens_if_cold": 140000,
+         "prompt_cache": {"expires_at": int(time.time()) - 20 * 60, "recache_tokens_if_cold": 140000,
                           "requests": 10, "last_miss_at": int(time.time()) - 30,
                           "last_miss_cause": {"causes": ["tools_changed"]}},
          "cost": {"total_cost_usd": 1.23}}
@@ -73,7 +73,7 @@ verifica("mostra causa", "app collegate cambiate" in out, out)
 out = gira("freetoken.py", {**base, "hook_event_name": "UserPromptSubmit", "prompt": "continua col punto 3"}, "hook")
 verifica("blocca a cache fredda", '"decision": "block"' in out and "sconto" in out, out[:200])
 out = gira("freetoken.py", {**base, "hook_event_name": "UserPromptSubmit", "prompt": "continua col punto 3"}, "hook")
-verifica("al secondo invio passa (con avviso soglia)", "block" not in out and "70%" in out, out[:300])
+verifica("al secondo invio passa", "block" not in out, out[:300])
 
 print("Barra vecchia ma chat appena usata (bug dei 126 minuti)")
 vecchia = {**barra, "session_id": "prova126"}
@@ -124,7 +124,7 @@ out = gira("freetoken.py", {**pre, "tool_input": {"file_path": str(nm)}}, "hook"
 verifica("nega node_modules", "deny" in out, out[:200])
 
 print("Uscita pesante")
-out = gira("freetoken.py", {**base, "hook_event_name": "PostToolUse", "tool_name": "mcp__Meta_ADS__x",
+out = gira("freetoken.py", {**base, "session_id": "uscita1", "hook_event_name": "PostToolUse", "tool_name": "mcp__Meta_ADS__x",
                         "tool_response": {"dati": "x" * 80000}}, "hook")
 verifica("avvisa uscita pesante", "connettore" in out, out[:200])
 
@@ -160,10 +160,13 @@ nb = {**base, "session_id": "nuovi", "transcript_path": "", "hook_event_name": "
 out = gira("freetoken.py", {**nb, "prompt": "ok, adesso passiamo alla newsletter"}, "hook")
 verifica("cambio argomento: /compact o /nota con euro", "/compact" in out and "€" in out, out[:300])
 out = gira("freetoken.py", {**nb, "prompt": "esplora la cartella api e dimmi come usiamo stripe"}, "hook")
+verifica("subito dopo un avviso: silenzio", out.strip() == "", out[:300])
+gira("barra.py", {**caldo, "session_id": "nuovi2"})
+out = gira("freetoken.py", {**nb, "session_id": "nuovi2", "prompt": "esplora la cartella api e dimmi come usiamo stripe"}, "hook")
 verifica("ricerca: sottoagente haiku", "model: haiku" in out, out[:300])
 out = gira("freetoken.py", {**nb, "hook_event_name": "PostToolUse", "tool_name": "ExitPlanMode", "tool_response": "ok"}, "hook")
 verifica("piano approvato: /compact", "/compact" in out and "Piano approvato" in out, out[:300])
-out = gira("freetoken.py", {**base, "hook_event_name": "PostToolUse", "tool_name": "mcp__github__list_issues",
+out = gira("freetoken.py", {**base, "session_id": "gh1", "hook_event_name": "PostToolUse", "tool_name": "mcp__github__list_issues",
                            "tool_response": {"dati": "x" * 80000}}, "hook")
 verifica("connettore GitHub pesante: suggerisce gh", "gh o glab" in out, out[:300])
 piccola = {**barra, "session_id": "economica", "context_window": {"total_input_tokens": 60000, "context_window_size": 200000, "used_percentage": 30},
@@ -181,7 +184,11 @@ gira("barra.py", lunga)
 cb = {**base, "session_id": "cadenza", "transcript_path": "", "hook_event_name": "UserPromptSubmit", "prompt": "ok procedi"}
 uscite = [gira("freetoken.py", cb, "hook") for _ in range(21)]
 con_avviso = [i for i, o in enumerate(uscite) if o.strip()]
-verifica("avvisi ai messaggi 1, 11 e 21, mai negli altri", con_avviso == [0, 10, 20], str(con_avviso))
+verifica("21 messaggi in pochi minuti: un avviso solo", con_avviso == [0], str(con_avviso))
+fst = next((TMP / "dati").rglob("cadenza*.json"))
+dst = json.loads(fst.read_text()); dst["ultimo_avviso_ts"] -= 31 * 60; fst.write_text(json.dumps(dst))
+out = gira("freetoken.py", cb, "hook")
+verifica("passata mezz'ora: arriva il promemoria", "Promemoria" in out, out[:200])
 verifica("il primo avviso spiega come zittirlo", "basta avvisi" in uscite[0], uscite[0][:200])
 gira("freetoken.py", {**cb, "prompt": "basta avvisi"}, "hook")
 uscite = [gira("freetoken.py", cb, "hook") for _ in range(12)]

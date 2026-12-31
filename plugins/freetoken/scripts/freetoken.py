@@ -40,7 +40,10 @@ PREDEFINITI = {
     "token_per_connettore": 1500,       # stima prudente del peso di un connettore acceso  # sotto questa soglia riscrivere la cache costa poco
     "grazie_soglia_token": 60000,
     "soglie_chat_percento": [50, 70, 85],
-    "chat_lunga_token": 120000,         # da qui la chat è "lunga" anche se la finestra è enorme
+    "chat_lunga_token": 120000,
+    "pausa_minima_minuti": 15,          # pause più corte: niente avviso, stai solo lavorando
+    "silenzio_minuti": 30,              # tra due avvisi passano almeno questi minuti...
+    "silenzio_messaggi": 5,             # ...e almeno questi messaggi (tranne il rosso)         # da qui la chat è "lunga" anche se la finestra è enorme
     "avviso_ogni_messaggi": 10,         # dopo il primo avviso, un promemoria ogni tot messaggi, non di più
     "claude_md_righe_max": 120,
     "connettori_max": 5,
@@ -298,6 +301,28 @@ def esci(obj=None):
     sys.exit(0)
 
 
+def troppo_presto(st):
+    """Vero se l'ultimo avviso è di meno di 30 minuti o 5 messaggi fa."""
+    return time.time() - st.get("ultimo_avviso_ts", 0) < CFG["silenzio_minuti"] * 60 or \
+        st.get("turni", 0) - st.get("ultimo_avviso_msg", -999) < CFG["silenzio_messaggi"]
+
+
+def con_calma(sid, testi, urgente=False):
+    """Toglie gli avvisi troppo ravvicinati: al massimo uno ogni 30 minuti e 5 messaggi, tranne gli urgenti."""
+    if not testi:
+        return testi
+    st = leggi_stato(sid)
+    adesso = time.time()
+    turni = st.get("turni", 0)
+    if not urgente and not any(t.lstrip().startswith("🔴") for t in testi):
+        if adesso - st.get("ultimo_avviso_ts", 0) < CFG["silenzio_minuti"] * 60 or \
+                turni - st.get("ultimo_avviso_msg", -999) < CFG["silenzio_messaggi"]:
+            return []
+    st["ultimo_avviso_ts"], st["ultimo_avviso_msg"] = adesso, turni
+    scrivi_stato(sid, st)
+    return testi
+
+
 def avvisa(testi):
     if testi:
         esci({"systemMessage": "🪙 FreeToken\n" + "\n".join("• " + t for t in testi)})
@@ -454,11 +479,11 @@ def evento_prompt(d):
     adesso = time.time()
     scade = sit.get("scade")
     riscr = sit.get("riscrittura") or 0
+    ultima = sit.get("ultima_risposta")
+    minuti = int((adesso - ultima) / 60) if ultima else (int((adesso - scade) / 60) + 5 if scade else 0)
     if scade and adesso > scade and riscr >= CFG["cache_fredda_soglia_token"] \
-            and st.get("cache_avvisata") != scade:
+            and st.get("cache_avvisata") != scade and minuti >= CFG["pausa_minima_minuti"]:
         st["cache_avvisata"] = scade
-        ultima = sit.get("ultima_risposta")
-        minuti = int((adesso - ultima) / 60) if ultima else int((adesso - scade) / 60) + 5
         costo = riscr * CFG["moltiplicatore_scrittura_cache"]
         dopo = CFG["nota_token"] * CFG["moltiplicatore_scrittura_cache"]
         testo = (f"Pausa di {minuti} min: lo sconto sulla chat è scaduto. Il caffè l'hai pagato tu, "
@@ -474,9 +499,17 @@ def evento_prompt(d):
         marcatore = DATI / "in_attesa" / (hashlib.md5(d.get("cwd", "").encode()).hexdigest() + ".json")
         marcatore.write_text(json.dumps({"ts": int(adesso), "riscrittura": riscr, "sid": sid}))
         scrivi_stato(sid, st)
-        if rigida and eur(costo) >= CFG["blocca_sopra_euro"]:
+        # Ti ferma una volta sola per chat: dopo, se hai deciso di restare, basta una riga ogni tanto.
+        if rigida and eur(costo) >= CFG["blocca_sopra_euro"] and not st.get("pausa_bloccata"):
+            st["pausa_bloccata"] = True
+            st["ultimo_avviso_ts"], st["ultimo_avviso_msg"] = adesso, st.get("turni", 0)
+            scrivi_stato(sid, st)
             esci({"decision": "block", "reason": "🪙 FreeToken: " + testo})
-        avvisi.append(testo.rsplit("\n   Vuoi continuare", 1)[0])
+        if st.get("pausa_bloccata"):
+            avvisi.append(f"Pausa di {minuti} min: questo messaggio rilegge la chat a prezzo pieno "
+                          f"(~{euro(eur(costo))}). Quando chiudi il lavoro: /nota e chat nuova.")
+        else:
+            avvisi.append(testo.rsplit("\n   Vuoi continuare", 1)[0])
 
     # 3. Soglie di riempimento
     ctx, fin = sit.get("contesto") or 0, sit.get("finestra") or CFG["finestra_contesto"]
@@ -580,7 +613,7 @@ def evento_prompt(d):
     lunga = pct >= min(CFG["soglie_chat_percento"]) or ctx >= CFG["chat_lunga_token"]
     if avvisi:
         st["ultimo_avviso_turno"] = turni
-    elif lunga and not st.get("silenzio"):
+    elif lunga and not st.get("silenzio") and not troppo_presto(st):
         ultimo = st.get("ultimo_avviso_turno")
         if ultimo is None:
             st["ultimo_avviso_turno"] = turni
@@ -599,7 +632,7 @@ def evento_prompt(d):
                           f"Quando chiudi questo lavoro: /nota e chat nuova.")
 
     scrivi_stato(sid, st)
-    avvisa(avvisi)
+    avvisa(con_calma(sid, avvisi))
 
 
 def evento_pre_strumento(d):
@@ -702,11 +735,11 @@ def evento_post_strumento(d):
         dove = "chiedi al connettore meno risultati (limite, filtri, date)"
     else:
         dove = "filtra alla fonte: grep, head, --limit, --quiet"
-    avvisa([f"{nome} ha rovesciato nella chat circa {k(t)} token, che ora restano lì come ospiti "
+    avvisa(con_calma(sid, [f"{nome} ha rovesciato nella chat circa {k(t)} token, che ora restano lì come ospiti "
             f"che non se ne vanno.\n"
             f"   Perché: li rileggi a ogni risposta fino alla fine della chat.\n"
             f"   Cosa fare la prossima volta: {dove}.\n"
-            f"   Risparmi: {risparmio(peso(t, CFG['richieste_medie_dopo']) * 0.8)} filtrando alla fonte."])
+            f"   Risparmi: {risparmio(peso(t, CFG['richieste_medie_dopo']) * 0.8)} filtrando alla fonte."]))
 
 
 def evento_inizio(d):

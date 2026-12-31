@@ -24,7 +24,7 @@ Trucchi da suggerire una volta, quando servono:
 - lavoro di tutti i giorni: sforzo di ragionamento medio;
 - tanti server MCP accesi: spegni quelli che non servono; se c'è uno strumento da riga di comando (gh, glab), usalo al posto del connettore.
 
-Quanto spesso: primo avviso quando la sessione si allunga, poi solo se cambia colore o un promemoria di una riga ogni ~10 richieste; mai in due risposte di seguito. "Ok, procedi" è un'istruzione, non una cortesia. Con "basta avvisi" smetti fino a fine sessione (resta solo il 🔴).
+Quanto spesso: primo avviso quando la sessione si allunga, poi solo se cambia colore o un promemoria di una riga ogni ~10 richieste; mai due avvisi a meno di 10 risposte di distanza (il 🔴 sempre). "Ok, procedi" è un'istruzione, non una cortesia. Con "basta avvisi" smetti fino a fine sessione (resta solo il 🔴).
 
 Avvisa anche quando:
 - ti incollano log o output enormi: basta l'errore e le ultime 30 righe;
